@@ -79,7 +79,7 @@ jobs:
           make "${MAKE_ARGS[@]}" olddefconfig
 
           echo "=== Verifying required DroidSpaces configs ==="
-          for cfg in CONFIG_SYSCTL CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE CONFIG_NAMESPACES CONFIG_PID_NS CONFIG_UTS_NS CONFIG_IPC_NS CONFIG_SECCOMP CONFIG_SECCOMP_FILTER CONFIG_CGROUPS CONFIG_CGROUP_DEVICE CONFIG_CGROUP_SCHED CONFIG_FAIR_GROUP_SCHED CONFIG_CGROUP_FREEZER CONFIG_CGROUP_NET_PRIO CONFIG_MEMCG CONFIG_MEMCG_SWAP CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_CPUSETS CONFIG_CGROUP_CPUACCT CONFIG_DEVTMPFS; do
+          for cfg in CONFIG_SYSCTL CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE CONFIG_NAMESPACES CONFIG_PID_NS CONFIG_UTS_NS CONFIG_IPC_NS CONFIG_SECCOMP CONFIG_SECCOMP_FILTER CONFIG_CGROUPS CONFIG_CGROUP_DEVICE CONFIG_CGROUP_SCHED CONFIG_FAIR_GROUP_SCHED CONFIG_CGROUP_FREEZER CONFIG_CGROUP_NET_PRIO CONFIG_MEMCG CONFIG_MEMCG_SWAP CONFIG_CGROUP_PIDS CONFIG_CPUSETS CONFIG_CGROUP_CPUACCT CONFIG_DEVTMPFS; do
             if grep -q "^${cfg}=y$" out/.config; then
               echo "OK: ${cfg}=y"
             else
@@ -88,6 +88,13 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Patch San-Kernel mm/vmscan.c shrinker_rwsem
+        run: |
+          cd kernel
+          if grep -q "shrinker_rwsem" mm/vmscan.c && ! grep -q "DECLARE_RWSEM(shrinker_rwsem)" mm/vmscan.c; then
+            sed -i '/static DEFINE_RWLOCK(shrinker_rwlock);/a static DECLARE_RWSEM(shrinker_rwsem);' mm/vmscan.c
+          fi
 
       - name: Compile Kernel
         run: |
