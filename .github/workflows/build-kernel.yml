@@ -1,0 +1,140 @@
+name: Build Lavender Kernel for DroidSpaces
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_branch:
+        description: 'San-Kernel branch to build'
+        required: true
+        default: 'stable-release'
+      defconfig:
+        description: 'Device defconfig path under arch/arm64/configs/'
+        required: true
+        default: 'vendor/lavender-perf_defconfig'
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'droidspaces.config'
+      - '.github/workflows/build-kernel.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout workflow repo
+        uses: actions/checkout@v4
+
+      - name: Maximize runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex git kmod \
+            libelf-dev libssl-dev python3 unzip zip xz-utils cpio \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            binutils-aarch64-linux-gnu binutils-arm-linux-gnueabi \
+            device-tree-compiler
+
+      - name: Download AOSP Clang (r487747c)
+        run: |
+          mkdir -p "$HOME/clang"
+          curl -fL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r487747c.tar.gz" -o clang.tar.gz
+          tar -xzf clang.tar.gz -C "$HOME/clang"
+          rm -f clang.tar.gz
+          "$HOME/clang/bin/clang" --version
+
+      - name: Clone San-Kernel (lavender)
+        run: |
+          BRANCH="${{ github.event.inputs.kernel_branch || 'stable-release' }}"
+          git clone --depth=1 -b "$BRANCH" https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419.git kernel
+
+      - name: Apply DroidSpaces kernel config
+        run: |
+          DEFCONFIG="${{ github.event.inputs.defconfig || 'vendor/lavender-perf_defconfig' }}"
+          cd kernel
+          export PATH="$HOME/clang/bin:$PATH"
+          MAKE_ARGS=(
+            O=out
+            ARCH=arm64
+            SUBARCH=arm64
+            CC=clang
+            LD=ld.lld
+            AR=llvm-ar
+            NM=llvm-nm
+            OBJCOPY=llvm-objcopy
+            OBJDUMP=llvm-objdump
+            STRIP=llvm-strip
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            CLANG_TRIPLE=aarch64-linux-gnu-
+          )
+
+          make "${MAKE_ARGS[@]}" "$DEFCONFIG"
+          ./scripts/kconfig/merge_config.sh -m -O out out/.config ../droidspaces.config
+          make "${MAKE_ARGS[@]}" olddefconfig
+
+          echo "=== Verifying required DroidSpaces configs ==="
+          for cfg in CONFIG_SYSCTL CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE CONFIG_NAMESPACES CONFIG_PID_NS CONFIG_UTS_NS CONFIG_IPC_NS CONFIG_SECCOMP CONFIG_SECCOMP_FILTER CONFIG_CGROUPS CONFIG_CGROUP_DEVICE CONFIG_CGROUP_SCHED CONFIG_FAIR_GROUP_SCHED CONFIG_CGROUP_FREEZER CONFIG_CGROUP_NET_PRIO CONFIG_MEMCG CONFIG_MEMCG_SWAP CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_CPUSETS CONFIG_CGROUP_CPUACCT CONFIG_DEVTMPFS; do
+            if grep -q "^${cfg}=y$" out/.config; then
+              echo "OK: ${cfg}=y"
+            else
+              echo "MISSING: ${cfg}"
+              grep -E "^(# )?${cfg}" out/.config || true
+              exit 1
+            fi
+          done
+
+      - name: Compile Kernel
+        run: |
+          cd kernel
+          export PATH="$HOME/clang/bin:$PATH"
+          make -j"$(nproc)" \
+            O=out \
+            ARCH=arm64 \
+            SUBARCH=arm64 \
+            CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            CLANG_TRIPLE=aarch64-linux-gnu-
+
+      - name: Package AnyKernel3 Zip
+        run: |
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
+          cd AnyKernel3
+          sed -i 's/kernel.string=.*/kernel.string=San-Kernel-DroidSpaces for Redmi Note 7 (lavender)/' anykernel.sh
+          sed -i 's/do.devicecheck=.*/do.devicecheck=1/' anykernel.sh
+          sed -i 's/device.name1=.*/device.name1=lavender/' anykernel.sh
+          sed -i 's/device.name2=.*/device.name2=Lavender/' anykernel.sh
+          sed -i 's|BLOCK=.*;|BLOCK=/dev/block/bootdevice/by-name/boot;|' anykernel.sh
+          sed -i 's/IS_SLOT_DEVICE=.*/IS_SLOT_DEVICE=0;/' anykernel.sh
+
+          if [ -f ../kernel/out/arch/arm64/boot/Image.gz-dtb ]; then
+            cp ../kernel/out/arch/arm64/boot/Image.gz-dtb .
+          elif [ -f ../kernel/out/arch/arm64/boot/Image.gz ]; then
+            cp ../kernel/out/arch/arm64/boot/Image.gz .
+          else
+            cp ../kernel/out/arch/arm64/boot/Image .
+          fi
+
+          if [ -f ../kernel/out/arch/arm64/boot/dtbo.img ]; then
+            cp ../kernel/out/arch/arm64/boot/dtbo.img .
+          fi
+
+          zip -r9 ../San-Kernel-Lavender-DroidSpaces.zip * -x .git README.md '*placeholder'
+
+      - name: Upload AnyKernel3 Zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: San-Kernel-Lavender-DroidSpaces
+          path: San-Kernel-Lavender-DroidSpaces.zip
