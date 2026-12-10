@@ -88,6 +88,13 @@ jobs:
             fi
           done
 
+      - name: Patch max98937.c RDC fallback macros
+        run: |
+          cd kernel
+          if grep -q "EAR_RDC_MIN" techpack/audio/asoc/codecs/max98937.c; then
+            sed -i '/static inline bool rdc_check_valid/i #ifndef EAR_RDC_MIN\n#define EAR_RDC_MIN 0\n#define EAR_RDC_MAX 0\n#define SPEAKER_RDC_MIN 0\n#define SPEAKER_RDC_MAX 0\n#endif' techpack/audio/asoc/codecs/max98937.c
+          fi
+
       - name: Compile Kernel
         run: |
           cd kernel
