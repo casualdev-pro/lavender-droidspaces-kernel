@@ -3,10 +3,10 @@ name: Build Lavender Kernel for DroidSpaces
 on:
   workflow_dispatch:
     inputs:
-      kernel_branch:
-        description: 'LineageOS kernel branch to build'
+      kernel_commit:
+        description: 'San-Kernel commit SHA to build (default: Senya-R1.1.103)'
         required: true
-        default: 'lineage-21'
+        default: '343d0e116b8573c2f847ca7322de8b164d744605'
   push:
     branches: [ main, master ]
     paths:
@@ -44,12 +44,17 @@ jobs:
           rm -f clang.tar.gz
           "$HOME/clang/bin/clang" --version
 
-      - name: Clone LineageOS SDM660 Kernel (lavender)
+      - name: Clone San-Kernel at exact Senya-R1.1.103 commit (343d0e116b85)
         run: |
-          BRANCH="${{ github.event.inputs.kernel_branch || 'lineage-21' }}"
-          git clone --depth=1 -b "$BRANCH" https://github.com/LineageOS/android_kernel_xiaomi_sdm660.git kernel
+          COMMIT="${{ github.event.inputs.kernel_commit || '343d0e116b8573c2f847ca7322de8b164d744605' }}"
+          mkdir -p kernel
+          cd kernel
+          git init
+          git remote add origin https://github.com/user-why-red/android_kernel_xiaomi_sdm660_419.git
+          git fetch --depth=1 origin "$COMMIT"
+          git checkout FETCH_HEAD
 
-      - name: Apply LineageOS lavender + DroidSpaces kernel config
+      - name: Apply San-Kernel lavender + DroidSpaces kernel config
         run: |
           cd kernel
           export PATH="$HOME/clang/bin:$PATH"
@@ -69,16 +74,12 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu-
           )
 
-          make "${MAKE_ARGS[@]}" vendor/sdm660-perf_defconfig
-          ./scripts/kconfig/merge_config.sh -m -O out out/.config \
-            arch/arm64/configs/vendor/xiaomi/sdm660.config \
-            arch/arm64/configs/vendor/xiaomi/lavender.config \
-            ../droidspaces.config
-          ./scripts/config --file out/.config -d SND_SOC_MAX98937 -d SND_SOC_MAX98927
+          make "${MAKE_ARGS[@]}" vendor/lavender-perf_defconfig
+          ./scripts/kconfig/merge_config.sh -m -O out out/.config ../droidspaces.config
           make "${MAKE_ARGS[@]}" olddefconfig
 
           echo "=== Verifying required DroidSpaces configs ==="
-          for cfg in CONFIG_SYSCTL CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE CONFIG_NAMESPACES CONFIG_PID_NS CONFIG_UTS_NS CONFIG_IPC_NS CONFIG_NET_NS CONFIG_SECCOMP CONFIG_SECCOMP_FILTER CONFIG_CGROUPS CONFIG_CGROUP_DEVICE CONFIG_CGROUP_SCHED CONFIG_FAIR_GROUP_SCHED CONFIG_CGROUP_FREEZER CONFIG_CGROUP_NET_PRIO CONFIG_MEMCG CONFIG_MEMCG_SWAP CONFIG_CFS_BANDWIDTH CONFIG_CGROUP_PIDS CONFIG_CPUSETS CONFIG_CGROUP_CPUACCT CONFIG_DEVTMPFS CONFIG_OVERLAY_FS CONFIG_TMPFS_POSIX_ACL CONFIG_TMPFS_XATTR; do
+          for cfg in CONFIG_SYSCTL CONFIG_SYSVIPC CONFIG_POSIX_MQUEUE CONFIG_NAMESPACES CONFIG_PID_NS CONFIG_UTS_NS CONFIG_IPC_NS CONFIG_NET_NS CONFIG_SECCOMP CONFIG_SECCOMP_FILTER CONFIG_CGROUPS CONFIG_CGROUP_DEVICE CONFIG_CGROUP_SCHED CONFIG_FAIR_GROUP_SCHED CONFIG_CGROUP_FREEZER CONFIG_CGROUP_NET_PRIO CONFIG_MEMCG CONFIG_MEMCG_SWAP CONFIG_CGROUP_PIDS CONFIG_CPUSETS CONFIG_CGROUP_CPUACCT CONFIG_DEVTMPFS CONFIG_OVERLAY_FS CONFIG_TMPFS_POSIX_ACL CONFIG_TMPFS_XATTR; do
             if grep -q "^${cfg}=y$" out/.config; then
               echo "OK: ${cfg}=y"
             else
@@ -88,11 +89,11 @@ jobs:
             fi
           done
 
-      - name: Patch max98937.c RDC fallback macros
+      - name: Patch mm/vmscan.c shrinker_rwsem
         run: |
           cd kernel
-          if grep -q "EAR_RDC_MIN" techpack/audio/asoc/codecs/max98937.c; then
-            sed -i '/static inline bool rdc_check_valid/i #ifndef EAR_RDC_MIN\n#define EAR_RDC_MIN 0\n#define EAR_RDC_MAX 0\n#define SPEAKER_RDC_MIN 0\n#define SPEAKER_RDC_MAX 0\n#endif' techpack/audio/asoc/codecs/max98937.c
+          if grep -q "shrinker_rwsem" mm/vmscan.c && ! grep -q "DECLARE_RWSEM(shrinker_rwsem)" mm/vmscan.c; then
+            sed -i '/static DEFINE_RWLOCK(shrinker_rwlock);/a static DECLARE_RWSEM(shrinker_rwsem);' mm/vmscan.c
           fi
 
       - name: Compile Kernel
@@ -119,7 +120,7 @@ jobs:
         run: |
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git AnyKernel3
           cd AnyKernel3
-          sed -i 's/kernel.string=.*/kernel.string=LineageOS-DroidSpaces for Redmi Note 7 (lavender)/' anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=San-Kernel-Senya-R1.1.103-DroidSpaces (lavender)/' anykernel.sh
           sed -i 's/do.devicecheck=.*/do.devicecheck=1/' anykernel.sh
           sed -i 's/device.name1=.*/device.name1=lavender/' anykernel.sh
           sed -i 's/device.name2=.*/device.name2=Lavender/' anykernel.sh
@@ -132,10 +133,6 @@ jobs:
             cp ../kernel/out/arch/arm64/boot/Image.gz .
           else
             cp ../kernel/out/arch/arm64/boot/Image .
-          fi
-
-          if [ -f ../kernel/out/arch/arm64/boot/dtbo.img ]; then
-            cp ../kernel/out/arch/arm64/boot/dtbo.img .
           fi
 
           zip -r9 ../San-Kernel-Lavender-DroidSpaces.zip * -x .git README.md '*placeholder'
