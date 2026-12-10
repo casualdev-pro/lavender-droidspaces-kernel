@@ -74,6 +74,7 @@ jobs:
             arch/arm64/configs/vendor/xiaomi/sdm660.config \
             arch/arm64/configs/vendor/xiaomi/lavender.config \
             ../droidspaces.config
+          ./scripts/config --file out/.config -d SND_SOC_MAX98937 -d SND_SOC_MAX98927
           make "${MAKE_ARGS[@]}" olddefconfig
 
           echo "=== Verifying required DroidSpaces configs ==="
